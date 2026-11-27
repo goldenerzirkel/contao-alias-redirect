@@ -34,6 +34,24 @@ final class PageAliasListener
     /** @var array<int,string> Alias je Seite beim Laden des Formulars — für „Version wiederherstellen". */
     private array $aliasVorher = [];
 
+    /**
+     * Alte Aliase aus „Mehrere bearbeiten", deren Weiterleitungsliste NICHT im Formular steht (nur „Alias"
+     * ausgewählt). Sie werden im onsubmit derselben Seite direkt geschrieben.
+     *
+     * @var array<int,array{alt:string,neu:string}>
+     */
+    private array $offen = [];
+
+    /**
+     * Name eines Feldes im abgeschickten Formular. „Mehrere bearbeiten" (DC_Table::editAll) haengt die
+     * Datensatz-ID an: alias_123, gozi_redirects_123 (DC_Table.php, strInputName = $v . '_' . $intId).
+     * Ohne diese Endung lief der alte Alias dort ins Leere (Kai, 27.11.2026).
+     */
+    private function postName(string $feld, DataContainer $dc): string
+    {
+        return 'editAll' === Input::get('act') ? $feld.'_'.(int) $dc->id : $feld;
+    }
+
     /** Beide Felder hinter dem Alias — in JEDER Palette, die einen Alias hat (regular, forward, root, …). */
     #[AsCallback(table: 'tl_page', target: 'config.onload')]
     public function felderEinhaengen(?DataContainer $dc = null): void
@@ -76,13 +94,20 @@ final class PageAliasListener
         // jeder Sprache eine Adresse (gozi-i18nl10n loest /<sprache>/<alias> auch gegen tl_page auf).
         $this->belegung->pruefeSeitenpfad($neu, $wurzel, null, $seite, $neu !== $alt);
 
-        if ('' !== $alt && $alt !== $neu && !Input::post('gozi_noRedirect')) {
+        if ('' !== $alt && $alt !== $neu && !Input::post($this->postName('gozi_noRedirect', $dc))) {
             // Traegt eine andere Seite den alten Alias noch, ist er nicht frei geworden. Als Weiterleitung
             // waere er jetzt tot und spaeter, sobald die andere Seite umbenannt wird, mehrdeutig.
             $belegt = $this->belegung->wer($alt, $wurzel, null, true, $seite);
             if ([] === $belegt) {
-                $liste = Input::post(AliasRedirects::FELD) ?? ($aktuell[AliasRedirects::FELD] ?? null);
-                Input::setPost(AliasRedirects::FELD, $this->redirects->mitAltemAlias($liste, $alt, $neu));
+                $feld = $this->postName(AliasRedirects::FELD, $dc);
+                $imFormular = 'editAll' !== Input::get('act') || null !== Input::post($feld);
+                if ($imFormular) {
+                    $liste = Input::post($feld) ?? ($aktuell[AliasRedirects::FELD] ?? null);
+                    Input::setPost($feld, $this->redirects->mitAltemAlias($liste, $alt, $neu));
+                } else {
+                    // „Mehrere bearbeiten" nur mit dem Alias: die Liste wird nicht gespeichert, also direkt.
+                    $this->offen[$seite] = ['alt' => $alt, 'neu' => $neu];
+                }
             } else {
                 $this->belegung->melde(sprintf($this->belegung->text('alterAliasBelegt'), $alt, $this->belegung->beschreibe($belegt, true)));
             }
@@ -95,7 +120,7 @@ final class PageAliasListener
     #[AsCallback(table: 'tl_page', target: 'fields.gozi_redirects.save')]
     public function listeBereinigen(mixed $value, DataContainer $dc): mixed
     {
-        $aktuellerAlias = (string) (Input::post('alias') ?? ($dc->getCurrentRecord()['alias'] ?? ''));
+        $aktuellerAlias = (string) (Input::post($this->postName('alias', $dc)) ?? ($dc->getCurrentRecord()['alias'] ?? ''));
         $liste = $this->redirects->bereinige($value, $aktuellerAlias);
         $seite = (int) $dc->id;
         // Eine Weiterleitung an der Seite gilt in jeder Sprache (AliasIndex::finde).
@@ -109,8 +134,16 @@ final class PageAliasListener
     public function schalterZuruecksetzen(DataContainer $dc): void
     {
         if ($dc->id) {
-            $this->db->update('tl_page', ['gozi_noRedirect' => 0], ['id' => (int) $dc->id]);
-            $this->index->seiteNeu((int) $dc->id);
+            $seite = (int) $dc->id;
+            if (isset($this->offen[$seite])) {
+                ['alt' => $alt, 'neu' => $neu] = $this->offen[$seite];
+                unset($this->offen[$seite]);
+                $bestand = $this->db->fetchOne('SELECT '.AliasRedirects::FELD.' FROM tl_page WHERE id = ?', [$seite]);
+                $liste = $this->redirects->mitAltemAlias(false === $bestand ? null : $bestand, $alt, $neu);
+                $this->db->update('tl_page', [AliasRedirects::FELD => [] === $liste ? null : serialize($liste)], ['id' => $seite]);
+            }
+            $this->db->update('tl_page', ['gozi_noRedirect' => 0], ['id' => $seite]);
+            $this->index->seiteNeu($seite);
         }
     }
 
