@@ -82,6 +82,13 @@ class BackfillFromVersionsCommand extends Command
         $zeilen = [];
         $ohneVorgaenger = [];
         $geaendert = 0;
+
+        // Erster Durchgang: Seiten und Wechsel einsammeln. Haben zwei Seiten desselben Baums denselben alten
+        // Alias getragen, gehoert er der Seite, die ihn ZULETZT trug — das ist die Adresse, die zuletzt
+        // oeffentlich war. Ohne diesen Abgleich sah wer() nur die Datenbank: die Vorschau trug den Alias bei
+        // beiden ein, --schreiben dann nur bei der zuerst verarbeiteten Seite (live gesehen, 01.12.2026).
+        $plan = [];
+        $letzterTraeger = [];
         foreach ($seiten as $seite) {
             if (\in_array($seite, $ohne, true)) {
                 continue;
@@ -90,17 +97,31 @@ class BackfillFromVersionsCommand extends Command
             if (false === $datensatz) {
                 continue; // Seite inzwischen geloescht
             }
+            $wurzel = $this->belegung->wurzel($seite);
+            $wechsel = $this->wechsel($seite, $seit, $bis, $ohneVorgaenger);
+            foreach ($wechsel as [$zeit, $alt]) {
+                $schluessel = $wurzel.'|'.$alt;
+                if ($alt !== (string) $datensatz['alias'] && ($letzterTraeger[$schluessel][1] ?? -1) < $zeit) {
+                    $letzterTraeger[$schluessel] = [$seite, $zeit];
+                }
+            }
+            $plan[] = [$seite, $datensatz, $wurzel, $wechsel];
+        }
+
+        foreach ($plan as [$seite, $datensatz, $wurzel, $wechsel]) {
             $aktuell = (string) $datensatz['alias'];
             $liste = $this->redirects->bereinige($datensatz[AliasRedirects::FELD], $aktuell);
             $vorher = $liste;
-            $wurzel = $this->belegung->wurzel($seite);
 
-            foreach ($this->wechsel($seite, $seit, $bis, $ohneVorgaenger) as [$zeit, $alt, $neu, $user]) {
+            foreach ($wechsel as [$zeit, $alt, $neu, $user]) {
                 $zeile = [$seite, html_entity_decode((string) $datensatz['title'], \ENT_QUOTES | \ENT_HTML5), date('d.m.Y H:i', $zeit), $user, $alt, $neu];
+                $traeger = $letzterTraeger[$wurzel.'|'.$alt][0] ?? $seite;
                 if ($alt === $aktuell) {
                     $zeilen[] = [...$zeile, 'übersprungen: ist wieder der aktuelle Alias'];
                 } elseif (\in_array($alt, $liste, true)) {
                     $zeilen[] = [...$zeile, 'schon in der Liste'];
+                } elseif ($traeger !== $seite) {
+                    $zeilen[] = [...$zeile, 'übersprungen: später von Seite '.$traeger.' getragen, geht dorthin'];
                 } elseif ([] !== ($belegt = $this->belegung->wer($alt, $wurzel, null, true, $seite))) {
                     $zeilen[] = [...$zeile, 'übersprungen: belegt von '.$this->belegung->beschreibe($belegt)];
                 } else {

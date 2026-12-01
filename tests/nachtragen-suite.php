@@ -104,6 +104,25 @@ echo "\n## Zweiter Lauf ist folgenlos\n";
 $tester->execute(['--seit' => $seit, '--seite' => $ids, '--schreiben' => true]);
 ok(str_contains($tester->getDisplay(), '0 Seite(n) aktualisiert'), 'nichts mehr zu tun', trim($tester->getDisplay()));
 
+echo "\n## Zwei Seiten trugen nacheinander denselben Alias → die spätere bekommt ihn\n";
+// F trug zzz-nt-geteilt bis tIn, G trug ihn danach (tIn+60 bis tIn+120). Live gesehen: Seiten 1501/1530.
+$f = $seite('zzz-nt-f-neu');
+$version($f, 1, $t0, 'zzz-nt-geteilt');
+$version($f, 2, $tIn, 'zzz-nt-f-neu');
+$g = $seite('zzz-nt-g-neu');
+$version($g, 1, $t0, 'zzz-nt-g-alt');
+$version($g, 2, $tIn + 60, 'zzz-nt-geteilt');
+$version($g, 3, $tIn + 120, 'zzz-nt-g-neu');
+$fg = [(string) $f, (string) $g];
+$tester->execute(['--seit' => $seit, '--seite' => $fg]);
+$vorschau = $tester->getDisplay();
+ok(1 === substr_count($vorschau, 'wird eingetragen') - substr_count($vorschau, 'zzz-nt-g-alt'), 'Vorschau trägt zzz-nt-geteilt nur einmal ein', $vorschau);
+ok(str_contains($vorschau, 'später von Seite '.$g), 'Vorschau nennt G als späteren Träger');
+$tester->execute(['--seit' => $seit, '--seite' => $fg, '--schreiben' => true]);
+ok([] === $liste($f), 'F bekommt den geteilten Alias nicht', json_encode($liste($f)));
+ok(['zzz-nt-geteilt', 'zzz-nt-g-alt'] === $liste($g), 'G bekommt ihn (und g-alt)', json_encode($liste($g)));
+ok($svc->finde('zzz-nt-geteilt') === $g, 'Index: zzz-nt-geteilt → G');
+
 echo "\n## --ohne\n";
 $e = $seite('zzz-nt-e2');
 $version($e, 1, $t0, 'zzz-nt-e1');
