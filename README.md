@@ -187,6 +187,22 @@ Mit dem Index prüft das Bundle alte Aliase **vor** dem Router. Nur so wird ein 
 `leistungen/alte-seite` weitergeleitet, den Contao sonst als Parameter der Elternseite `leistungen`
 liest. Eine veröffentlichte Seite, die den Alias selbst trägt, gewinnt weiterhin.
 
+## Alte Aliase aus der Versionsgeschichte nachtragen
+
+Ging ein alter Alias verloren, etwa bei „Mehrere bearbeiten“ vor Version 533e3f2, lässt er sich aus
+`tl_version` zurückholen. Der Befehl vergleicht jede Seitenversion im Zeitraum mit ihrer Vorgängerin
+und trägt den alten Alias nach denselben Regeln wie beim Umbenennen ein. Ohne `--schreiben` zeigt er
+nur eine Vorschau:
+
+```bash
+php bin/console gozi:alias-redirect:nachtragen --seit=2026-11-27
+php bin/console gozi:alias-redirect:nachtragen --seit=2026-11-27 --bis="2026-11-27 18:00" --ohne=1530 --schreiben
+```
+
+`--seite` grenzt auf einzelne Seiten ein, `--ohne` nimmt Seiten aus. Ein bewusst gesetztes „Keine
+Weiterleitung anlegen“ steht nicht in den Versionen; solche Seiten in der Vorschau erkennen und mit
+`--ohne` auslassen. Seiten, deren erste Version im Zeitraum liegt, zeigen keinen Wechsel.
+
 ## Doppelt verwendete Adressen
 
 Eine Adresse darf in einem Seitenbaum nur eine Seite meinen. Steht sie zweimal als Weiterleitung, ist
